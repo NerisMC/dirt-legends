@@ -229,7 +229,9 @@ const place = (obj, x, y, z) => { obj.position.set(x, y, z); obj.lookAt(0, y, 0)
 
 // PLAY panel
 let code = '';
-const playPanel = mk(1.7, 1.45, 1024, 870, (p) => {
+let online = false;
+fetch('/health').then((r) => { online = r.ok; dirtyAll(); }).catch(() => {});
+const playPanel = mk(1.7, 1.6, 1024, 960, (p) => {
   p.text('PLAY', 40, 50, 44, '#00e5ff');
   p.text(`coins ${save.coins}`, 984, 50, 30, '#ffc93c', 'right');
   p.text('MODE', 40, 130, 26, '#7f8ca8');
@@ -237,20 +239,23 @@ const playPanel = mk(1.7, 1.45, 1024, 870, (p) => {
   p.text('LEVEL', 40, 225, 26, '#7f8ca8');
   for (let l = 1; l <= 5; l++) p.button(180 + (l - 1) * 160, 190, 145, 70, String(l), () => { save.sel.level = l; persist(); dirtyAll(); }, { active: save.sel.level === l });
   p.text(`${MAP_NAMES[save.sel.level - 1]} · ${save.sel.mode === 'tag' ? 'tagged player becomes the monster' : save.sel.mode === 'infection' ? 'tagged players join the monsters' : 'no monster, just hang out'}`, 40, 295, 22, '#7f8ca8');
-  p.button(40, 325, 300, 80, 'QUICK MATCH', () => joinFlow({ t: 'quick' }), { size: 28 });
-  p.button(362, 325, 300, 80, 'PRIVATE', () => joinFlow({ t: 'create', modded: false }), { size: 28 });
-  p.button(684, 325, 300, 80, 'MODDED', () => joinFlow({ t: 'create', modded: true }), { size: 28 });
-  p.text('JOIN WITH CODE', 40, 445, 26, '#7f8ca8');
-  p.text(code.padEnd(4, '_').split('').join(' '), 400, 445, 44, '#e6f0ff');
-  const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'CLR', '0', 'JOIN'];
-  keys.forEach((k, i) => {
-    const x = 280 + (i % 3) * 170; const y = 480 + Math.floor(i / 3) * 78;
-    p.button(x, y, 160, 70, k, () => {
-      if (k === 'CLR') code = ''; else if (k === 'JOIN') joinFlow({ t: 'join', code }); else if (code.length < 4) code += k;
-      dirtyAll();
-    }, { size: 28 });
-  });
-  p.text(game.status, 512, 835, 24, '#00e5ff', 'center');
+  p.button(40, 325, 944, 80, 'PLAY VS BOTS  (offline, mods on)', () => startLocal(), { size: 30, active: true });
+  if (online) {
+    p.button(40, 420, 300, 80, 'QUICK MATCH', () => joinFlow({ t: 'quick' }), { size: 28 });
+    p.button(362, 420, 300, 80, 'PRIVATE', () => joinFlow({ t: 'create', modded: false }), { size: 28 });
+    p.button(684, 420, 300, 80, 'MODDED', () => joinFlow({ t: 'create', modded: true }), { size: 28 });
+    p.text('JOIN WITH CODE', 40, 545, 26, '#7f8ca8');
+    p.text(code.padEnd(4, '_').split('').join(' '), 400, 545, 44, '#e6f0ff');
+    const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'CLR', '0', 'JOIN'];
+    keys.forEach((k, i) => {
+      const x = 280 + (i % 3) * 170; const y = 575 + Math.floor(i / 3) * 78;
+      p.button(x, y, 160, 70, k, () => {
+        if (k === 'CLR') code = ''; else if (k === 'JOIN') joinFlow({ t: 'join', code }); else if (code.length < 4) code += k;
+        dirtyAll();
+      }, { size: 28 });
+    });
+  } else p.text('online lobbies: no server on this page', 512, 470, 24, '#7f8ca8', 'center');
+  p.text(game.status, 512, 925, 24, '#00e5ff', 'center');
 });
 place(playPanel.mesh, -3.9, 1.7, -3.8);
 
@@ -379,7 +384,7 @@ hudPanel.mesh.userData.hud = true;
 scene.add(hudPanel.mesh);
 
 // ---------------------------------------------------------------- networking
-function wsSend(o) { if (net.ws && net.ws.readyState === 1) net.ws.send(JSON.stringify(o)); }
+function wsSend(o) { if (game.local) { local.handle(o); return; } if (net.ws && net.ws.readyState === 1) net.ws.send(JSON.stringify(o)); }
 function connect() {
   if (net.ws && net.ws.readyState <= 1) return Promise.resolve();
   const q = new URLSearchParams(location.search).get('server');
@@ -401,6 +406,7 @@ async function joinFlow(msg) {
   game.status = 'joining…'; dirtyAll();
 }
 function leaveRoom() { wsSend({ t: 'leave' }); }
+function startLocal() { local.start(save.sel.mode, save.sel.level); }
 
 function enterRoom(m) {
   game.room = { code: m.code, mode: m.mode, level: m.level, modded: m.modded };
@@ -418,6 +424,7 @@ function enterRoom(m) {
   dirtyAll();
 }
 function exitRoom(reason) {
+  game.local = false;
   game.room = null; game.phase = 'hub'; game.role = 'survivor';
   if (game.mapGroup) { scene.remove(game.mapGroup); game.mapGroup = null; }
   for (const r of game.players.values()) scene.remove(r.av.group, r.label);
@@ -474,6 +481,117 @@ function updateRemotes() {
     r.label.material.opacity = 1;
   }
 }
+
+
+// ---------------------------------------------------------------- offline room: same message flow as the server, bots instead of players
+const BOT_NAMES = ['Zed', 'Mo', 'Pix', 'Rue', 'Kai', 'Lux'];
+const local = {
+  bots: [], phase: 'wait', end: 0, roundStart: 0, t: 0, sendT: 0, mode: 'tag', level: 1, me: { role: 'survivor', imm: 0, h: [0, 1.6, 0], l: [0, 1, 0], r: [0, 1, 0], yaw: 0, tags: 0 },
+  emit(m) { onMsg(m); },
+  start(mode, level) {
+    game.local = true; this.mode = mode; this.level = level; this.t = 0;
+    const map = genMap(level); this.boxes = map.boxes; this.map = map;
+    this.bots = Array.from({ length: 4 }, (_, i) => ({
+      id: 101 + i, n: BOT_NAMES[i], r: 'survivor', imm: 0, tags: 0, pos: [...map.spawns[i + 1]], vel: [0, 0, 0], way: null,
+      hat: HATS[1 + ((i * 2) % (HATS.length - 1))].id, face: FACES[i % FACES.length].id, mon: i % MONSTERS.length, dir: [0, 0],
+    }));
+    this.emit({ t: 'joined', id: 1, code: 'BOTS', mode, level, modded: true, priv: true });
+    this.emit({ t: 'chat', msg: `${this.bots.length} bots joined` });
+    if (mode === 'casual') this.phase = 'play'; else this.setPhase('countdown', 3);
+  },
+  setPhase(ph, sec) { this.phase = ph; this.end = this.t + sec; this.emit({ t: 'phase', phase: ph, seconds: sec }); },
+  stop() { game.local = false; this.bots = []; this.emit({ t: 'left' }); },
+  handle(m) {
+    if (m.t === 'pose') { Object.assign(this.me, { h: m.h, l: m.l, r: m.r, yaw: m.yaw }); } else if (m.t === 'leave') this.stop();
+  },
+  begin() {
+    const all = [this.me, ...this.bots];
+    all.forEach((p) => { p.r = 'survivor'; p.imm = 0; p.tags = 0; });
+    this.me.role = 'survivor';
+    const first = all[Math.floor(Math.random() * all.length)];
+    if (first === this.me) this.me.role = 'monster'; else first.r = 'monster';
+    this.roundStart = this.t;
+    this.bots.forEach((b, i) => { b.pos = [...this.map.spawns[i + 1]]; b.vel = [0, 0, 0]; });
+    this.emit({ t: 'spawn', pos: this.map.spawns[0] });
+    this.emit({ t: 'chat', msg: `${first === this.me ? 'You are' : first.n + ' is'} the monster` });
+    this.setPhase('play', 90);
+  },
+  role(p) { return p === this.me ? this.me.role : p.r; },
+  setRole(p, r) { if (p === this.me) this.me.role = r; else p.r = r; },
+  finish(reason) {
+    const mine = this.me.role === 'survivor';
+    this.emit({ t: 'reward', coins: mine ? (this.mode === 'infection' ? 40 : 25) : 8 + this.me.tags * 6, reason });
+    this.setPhase('end', 6);
+  },
+  tick(dt) {
+    this.t += dt;
+    const all = [this.me, ...this.bots];
+    if (this.phase === 'countdown' && this.t >= this.end) this.begin();
+    else if (this.phase === 'end' && this.t >= this.end) this.setPhase('countdown', 3);
+    else if (this.phase === 'play' && this.mode !== 'casual') {
+      if (this.t - this.roundStart > 3) this.detectTags(all);
+      const surv = all.filter((p) => this.role(p) === 'survivor');
+      if (surv.length === 0 && this.mode === 'infection') this.finish('allinfected');
+      else if (this.t >= this.end) this.finish('time');
+      else if (!all.some((p) => this.role(p) === 'monster')) this.setRole(surv[0], 'monster');
+    }
+    for (const b of this.bots) this.moveBot(b, dt);
+    this.sendT += dt;
+    if (this.sendT >= 0.05) {
+      this.sendT = 0;
+      const pl = [{ id: 1, n: save.name, r: this.me.role, h: this.me.h, l: this.me.l, rt: this.me.r, y: this.me.yaw, hat: save.eq.hat, face: save.eq.face, mon: save.eq.mon, im: this.me.imm > this.t ? 1 : 0 }];
+      for (const b of this.bots) {
+        const hd = [b.pos[0], b.pos[1] + 1.6, b.pos[2]];
+        const reach = b.r === 'monster' ? 0.55 : 0.1;
+        const fx = b.dir[0]; const fz = b.dir[1];
+        pl.push({ id: b.id, n: b.n, r: b.r, h: hd, l: [hd[0] + fx * reach - fz * 0.25, hd[1] - 0.6, hd[2] + fz * reach + fx * 0.25], rt: [hd[0] + fx * reach + fz * 0.25, hd[1] - 0.6, hd[2] + fz * reach - fx * 0.25], y: Math.atan2(-fx, -fz), hat: b.hat, face: b.face, mon: b.mon, im: b.imm > this.t ? 1 : 0 });
+      }
+      this.emit({ t: 's', ph: this.phase, left: Math.max(0, Math.ceil(this.end - this.t)), p: pl });
+    }
+  },
+  detectTags(all) {
+    const monsters = all.filter((p) => this.role(p) === 'monster');
+    for (const m of monsters) {
+      const mh = m === this.me ? [this.me.h, this.me.l, this.me.r] : (() => { const hd = [m.pos[0], m.pos[1] + 1.6, m.pos[2]]; return [hd, [hd[0] + m.dir[0] * 0.55, hd[1] - 0.6, hd[2] + m.dir[1] * 0.55]]; })();
+      for (const s of all) {
+        if (this.role(s) !== 'survivor' || (s === this.me ? this.me.imm : s.imm) > this.t) continue;
+        const hd = s === this.me ? this.me.h : [s.pos[0], s.pos[1] + 1.6, s.pos[2]];
+        const ch = [hd[0], hd[1] - 0.45, hd[2]];
+        if (!mh.some((q) => Math.hypot(q[0] - hd[0], q[1] - hd[1], q[2] - hd[2]) < 0.6 || Math.hypot(q[0] - ch[0], q[1] - ch[1], q[2] - ch[2]) < 0.6)) continue;
+        this.setRole(s, 'monster'); m.tags++;
+        if (this.mode === 'tag') { this.setRole(m, 'survivor'); if (m === this.me) this.me.imm = this.t + 3; else m.imm = this.t + 3; }
+        this.emit({ t: 'tag', by: 0, to: 0 });
+        break;
+      }
+    }
+  },
+  moveBot(b, dt) {
+    const meHead = this.me.h;
+    const others = [{ role: this.me.role, imm: this.me.imm, p: [meHead[0], 0, meHead[2]] }, ...this.bots.filter((x) => x !== b).map((x) => ({ role: x.r, imm: x.imm, p: x.pos }))];
+    let tx = null; let tz = null; let flee = false;
+    if (this.phase !== 'play') { b.vel[0] = b.vel[2] = 0; } else {
+      if (b.r === 'monster' && this.mode !== 'casual') {
+        const prey = others.filter((o) => o.role === 'survivor' && o.imm <= this.t).sort((p, q) => Math.hypot(p.p[0] - b.pos[0], p.p[2] - b.pos[2]) - Math.hypot(q.p[0] - b.pos[0], q.p[2] - b.pos[2]))[0];
+        if (prey) { tx = prey.p[0]; tz = prey.p[2]; }
+      } else if (this.mode !== 'casual') {
+        const m = others.filter((o) => o.role === 'monster').sort((p, q) => Math.hypot(p.p[0] - b.pos[0], p.p[2] - b.pos[2]) - Math.hypot(q.p[0] - b.pos[0], q.p[2] - b.pos[2]))[0];
+        if (m && Math.hypot(m.p[0] - b.pos[0], m.p[2] - b.pos[2]) < 12) { tx = b.pos[0] - (m.p[0] - b.pos[0]); tz = b.pos[2] - (m.p[2] - b.pos[2]); flee = true; }
+      }
+      if (tx === null) {
+        if (!b.way || Math.hypot(b.way[0] - b.pos[0], b.way[1] - b.pos[2]) < 1.5) b.way = [(Math.random() - 0.5) * 50, (Math.random() - 0.5) * 50];
+        [tx, tz] = b.way;
+      }
+      const dx = tx - b.pos[0]; const dz = tz - b.pos[2]; const d = Math.hypot(dx, dz) || 1;
+      b.dir = [dx / d, dz / d];
+      const sp = (b.r === 'monster' ? 3.3 : 3.0) * (flee ? 1 : 0.8);
+      b.vel[0] = b.dir[0] * sp; b.vel[2] = b.dir[1] * sp;
+    }
+    const px = b.pos[0]; const pz = b.pos[2];
+    const ground = stepBody(b.pos, b.vel, dt, this.boxes);
+    if (ground && this.phase === 'play' && (Math.hypot(b.pos[0] - px, b.pos[2] - pz) < dt * 0.5 || Math.random() < 0.004)) b.vel[1] = BODY.jump;
+    b.pos[0] = Math.max(-32, Math.min(32, b.pos[0])); b.pos[2] = Math.max(-32, Math.min(32, b.pos[2]));
+  },
+};
 
 // ---------------------------------------------------------------- input
 const keys = new Set();
@@ -661,6 +779,7 @@ function frame() {
     const r2 = (v) => [Math.round(v.x * 100) / 100, Math.round(v.y * 100) / 100, Math.round(v.z * 100) / 100];
     wsSend({ t: 'pose', h: r2(headW), l: r2(hands[0]), r: r2(hands[1]), yaw: hy });
   }
+  if (game.local) local.tick(dt);
   updateRemotes();
 
   // HUD placement
