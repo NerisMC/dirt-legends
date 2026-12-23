@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>JIMOTHY</title>
+<link rel="icon" href="data:,">
+<style>
+  html,body{margin:0;height:100%;background:#06080e;color:#e6f0ff;font-family:ui-monospace,Menlo,Consolas,monospace;overflow:hidden}
+  canvas{display:block}
+  #bar{position:fixed;left:12px;bottom:12px;display:flex;gap:10px;align-items:center;z-index:5}
+  button{background:#0b1020;color:#00e5ff;border:1px solid #00e5ff66;border-radius:10px;padding:12px 18px;font:700 15px ui-monospace,monospace;letter-spacing:.08em}
+  #help{position:fixed;right:12px;top:10px;max-width:340px;font-size:12px;color:#7f8ca8;text-align:right;line-height:1.5}
+  #msg{color:#7f8ca8;font-size:12px}
+</style>
+</head>
+<body>
+<div id="bar"><button id="vr" disabled>ENTER VR</button><span id="msg">loading…</span></div>
+<div id="help">JIMOTHY · monster tag<br>desktop: WASD move · drag mouse look · Space jump · hold E reach · click panels<br>VR: left stick move · right stick turn · A jump · trigger to press buttons</div>
+<script type="module" src="./main.js"></script>
+</body>
+</html>
