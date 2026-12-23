@@ -479,20 +479,51 @@ function updateRemotes() {
 const keys = new Set();
 addEventListener('keydown', (e) => { keys.add(e.code); });
 addEventListener('keyup', (e) => keys.delete(e.code));
-const mouse = { x: 0, y: 0, down: false, moved: 0, inside: false };
-renderer.domElement.addEventListener('pointerdown', (e) => { mouse.down = true; mouse.moved = 0; mouse.x = e.clientX; mouse.y = e.clientY; });
+const mouse = { x: 0, y: 0, down: false, moved: 0, inside: false, id: -1 };
+// touch: left 40% of the screen = move stick, rest = drag to look / tap to press panels
+const touch = { stickId: -1, ox: 0, oy: 0, mx: 0, my: 0, jump: false, reach: false, on: matchMedia('(pointer: coarse)').matches };
+const stickEl = document.getElementById('stick'); const knobEl = document.getElementById('knob');
+if (touch.on) document.body.classList.add('touch');
+renderer.domElement.style.touchAction = 'none';
+renderer.domElement.addEventListener('pointerdown', (e) => {
+  if (e.pointerType === 'touch' && e.clientX < innerWidth * 0.4 && touch.stickId < 0) {
+    touch.stickId = e.pointerId; touch.ox = e.clientX; touch.oy = e.clientY; touch.mx = touch.my = 0;
+    stickEl.style.display = 'block'; stickEl.style.left = e.clientX - 60 + 'px'; stickEl.style.top = e.clientY - 60 + 'px'; knobEl.style.transform = 'translate(0,0)';
+    return;
+  }
+  if (mouse.down) return;
+  mouse.down = true; mouse.id = e.pointerId; mouse.moved = 0; mouse.x = e.clientX; mouse.y = e.clientY;
+});
 addEventListener('pointerup', (e) => {
-  if (mouse.down && mouse.moved < 6 && !renderer.xr.isPresenting) clickRay(deskRay(e.clientX, e.clientY));
-  mouse.down = false;
+  if (e.pointerId === touch.stickId) { touch.stickId = -1; touch.mx = touch.my = 0; stickEl.style.display = 'none'; return; }
+  if (mouse.down && e.pointerId === mouse.id) {
+    if (mouse.moved < 6 && !renderer.xr.isPresenting) clickRay(deskRay(e.clientX, e.clientY));
+    mouse.down = false;
+  }
+});
+addEventListener('pointercancel', (e) => {
+  if (e.pointerId === touch.stickId) { touch.stickId = -1; touch.mx = touch.my = 0; stickEl.style.display = 'none'; }
+  if (e.pointerId === mouse.id) mouse.down = false;
 });
 addEventListener('pointermove', (e) => {
+  if (e.pointerId === touch.stickId) {
+    const dx = e.clientX - touch.ox; const dy = e.clientY - touch.oy; const d = Math.hypot(dx, dy) || 1; const k = Math.min(d, 60) / 60;
+    touch.mx = (dx / d) * k; touch.my = (dy / d) * k;
+    knobEl.style.transform = `translate(${(dx / d) * Math.min(d, 60)}px,${(dy / d) * Math.min(d, 60)}px)`;
+    return;
+  }
   mouse.inside = true;
-  if (mouse.down) {
+  if (mouse.down && e.pointerId === mouse.id) {
     const dx = e.clientX - mouse.x; const dy = e.clientY - mouse.y; mouse.moved += Math.abs(dx) + Math.abs(dy);
     if (mouse.moved >= 6) { me.yaw -= dx * 0.004; me.pitch = Math.max(-1.3, Math.min(1.3, me.pitch - dy * 0.004)); }
   }
   mouse.x = e.clientX; mouse.y = e.clientY;
 });
+for (const [id, k] of [['jumpBtn', 'jump'], ['reachBtn', 'reach']]) {
+  const el = document.getElementById(id);
+  el.addEventListener('pointerdown', (e) => { e.stopPropagation(); touch[k] = true; });
+  for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) el.addEventListener(ev, () => { touch[k] = false; });
+}
 const ray = new THREE.Raycaster();
 function deskRay(x, y) {
   ray.setFromCamera(new THREE.Vector2((x / innerWidth) * 2 - 1, -(y / innerHeight) * 2 + 1), camera);
@@ -565,9 +596,10 @@ function frame() {
   let mx = 0; let my = 0; let vyIn = 0; let jump = false; let turn = 0;
   if (xr) { const p = readPads(); mx = p.mx; my = p.my; jump = p.jump; turn = p.turn; vyIn = p.vy; }
   else {
-    mx = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0);
-    my = (keys.has('KeyS') ? 1 : 0) - (keys.has('KeyW') ? 1 : 0);
-    jump = keys.has('Space'); vyIn = (keys.has('Space') ? 1 : 0) - (keys.has('ShiftLeft') ? 1 : 0);
+    mx = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0) + touch.mx;
+    my = (keys.has('KeyS') ? 1 : 0) - (keys.has('KeyW') ? 1 : 0) + touch.my;
+    mx = Math.max(-1, Math.min(1, mx)); my = Math.max(-1, Math.min(1, my));
+    jump = keys.has('Space') || touch.jump; vyIn = (keys.has('Space') || touch.jump ? 1 : 0) - (keys.has('ShiftLeft') ? 1 : 0);
   }
   if (xr && turn && !snapLatch) {
     camera.getWorldPosition(headW);
@@ -608,7 +640,7 @@ function frame() {
   if (xr) {
     ctrl.forEach(({ grip }) => { const h = grip.userData.hand; if (h === 'left') grip.getWorldPosition(raw[0]); else if (h === 'right') grip.getWorldPosition(raw[1]); });
   } else {
-    const reach = keys.has('KeyE') ? 0.95 : 0.55;
+    const reach = keys.has('KeyE') || touch.reach ? 0.95 : 0.55;
     for (const [i, s] of [[0, -1], [1, 1]]) raw[i].set(0.22 * s, -0.35, -reach).applyMatrix4(camera.matrixWorld);
   }
   const hands = raw.map((p, i) => {
@@ -679,6 +711,6 @@ window.__jim = {
   save: () => save, game, me, net, panels, code: (c) => { code = c; dirtyAll(); },
   click: (panel, label) => { const p = { play: playPanel, shop: shopPanel, mods: modsPanel, hud: hudPanel }[panel]; p.redraw(); const i = p.buttons.findIndex((b) => b.label === label); if (i < 0) return false; p.click(i); return true; },
   labels: (panel) => ({ play: playPanel, shop: shopPanel, mods: modsPanel, hud: hudPanel }[panel]).buttons.map((b) => b.label),
-  setPose: (x, z) => { me.pos[0] = x; me.pos[2] = z; },
+  touch, setPose: (x, z) => { me.pos[0] = x; me.pos[2] = z; },
   hands: () => ({ L: selfAv.handL.position.toArray(), R: selfAv.handR.position.toArray(), head: selfAv.head.position.toArray() }),
 };

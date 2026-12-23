@@ -12,11 +12,18 @@
   button{background:#0b1020;color:#00e5ff;border:1px solid #00e5ff66;border-radius:10px;padding:12px 18px;font:700 15px ui-monospace,monospace;letter-spacing:.08em}
   #help{position:fixed;right:12px;top:10px;max-width:340px;font-size:12px;color:#7f8ca8;text-align:right;line-height:1.5}
   #msg{color:#7f8ca8;font-size:12px}
+  #stick{display:none;position:fixed;width:120px;height:120px;border-radius:60px;border:2px solid #00e5ff66;background:#00e5ff14;z-index:4;pointer-events:none}
+  #knob{position:absolute;left:40px;top:40px;width:40px;height:40px;border-radius:20px;background:#00e5ffaa}
+  #jumpBtn,#reachBtn{display:none;position:fixed;right:18px;width:88px;height:88px;border-radius:44px;z-index:5;padding:0;touch-action:none;user-select:none}
+  #jumpBtn{bottom:30px}#reachBtn{bottom:134px}
+  body.touch #jumpBtn,body.touch #reachBtn{display:block}
+  body.touch #help{display:none}
 </style>
 </head>
 <body>
 <div id="bar"><button id="vr" disabled>ENTER VR</button><span id="msg">loading…</span></div>
-<div id="help">JIMOTHY · monster tag<br>desktop: WASD move · drag mouse look · Space jump · hold E reach · click panels<br>VR: left stick move · right stick turn · A jump · trigger to press buttons</div>
+<div id="stick"><div id="knob"></div></div><button id="jumpBtn">JUMP</button><button id="reachBtn">REACH</button>
+<div id="help">JIMOTHY · monster tag<br>phone: left thumb moves · drag to look · tap panels · JUMP/REACH buttons<br>desktop: WASD move · drag mouse look · Space jump · hold E reach · click panels<br>VR: left stick move · right stick turn · A jump · trigger to press buttons</div>
 <script type="module" src="./main.js"></script>
 </body>
 </html>
